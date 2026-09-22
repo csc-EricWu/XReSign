@@ -562,11 +562,15 @@ class ViewController: NSViewController, NSControlTextEditingDelegate {
         return plist["CFBundleExecutable"] as? String
     }
 
-    private func findAppexInfoPlists(in directory: String) -> [String] {
+    private func findBundleInfoPlists(in directory: String) -> [String] {
         guard let enumerator = FileManager.default.enumerator(atPath: directory) else { return [] }
         var result: [String] = []
         for case let item as String in enumerator {
-            guard item.hasSuffix(".appex/Info.plist") else { continue }
+            let isAppex = item.hasSuffix(".appex/Info.plist")
+            let isWatchApp = item.contains("/Watch/")
+                && item.hasSuffix(".app/Info.plist")
+                && !item.contains(".appex/")
+            guard isAppex || isWatchApp else { continue }
             result.append((directory as NSString).appendingPathComponent(item))
         }
         return result
@@ -595,30 +599,31 @@ class ViewController: NSViewController, NSControlTextEditingDelegate {
             try? FileManager.default.removeItem(atPath: executablePath)
         }
 
-        // 3. 只解压扩展的 Info.plist（保留路径，避免多个 Info.plist 互相覆盖）
-        let appexPlistDir = entitlementsDir.appendingPathComponent("appex-plists")
-        try? FileManager.default.removeItem(atPath: appexPlistDir)
-        defer { try? FileManager.default.removeItem(atPath: appexPlistDir) }
+        // 3. 解压扩展 / Watch App 的 Info.plist（保留路径，避免互相覆盖）
+        let bundlePlistDir = entitlementsDir.appendingPathComponent("bundle-plists")
+        try? FileManager.default.removeItem(atPath: bundlePlistDir)
+        defer { try? FileManager.default.removeItem(atPath: bundlePlistDir) }
 
-        runUnzip(path: path, destination: appexPlistDir, entries: [
+        runUnzip(path: path, destination: bundlePlistDir, entries: [
             "Payload/*.app/PlugIns/*.appex/Info.plist",
             "Payload/*.app/Extensions/*.appex/Info.plist",
+            "Payload/*.app/Watch/*.app/Info.plist",
             "Payload/*.app/Watch/*.app/PlugIns/*.appex/Info.plist",
             "Payload/*.app/Watch/*.app/Extensions/*.appex/Info.plist"
         ], junkPaths: false, excludeDeepPaths: false)
 
-        for localInfoPlistPath in findAppexInfoPlists(in: appexPlistDir) {
-            guard let appexExecutable = bundleExecutable(from: localInfoPlistPath) else { continue }
+        for localInfoPlistPath in findBundleInfoPlists(in: bundlePlistDir) {
+            guard let bundleExecutable = bundleExecutable(from: localInfoPlistPath) else { continue }
 
-            let relativePath = String(localInfoPlistPath.dropFirst(appexPlistDir.count + 1))
-            let appexPrefix = (relativePath as NSString).deletingLastPathComponent
-            let appexName = ((appexPrefix as NSString).lastPathComponent as NSString).deletingPathExtension
-            let appexExecutableEntry = (appexPrefix as NSString).appendingPathComponent(appexExecutable)
-            let outputPath = entitlementsDir.appendingPathComponent("\(appexName).appex.entitlements.plist")
+            let relativePath = String(localInfoPlistPath.dropFirst(bundlePlistDir.count + 1))
+            let bundlePrefix = (relativePath as NSString).deletingLastPathComponent
+            let bundleFolderName = (bundlePrefix as NSString).lastPathComponent
+            let bundleExecutableEntry = (bundlePrefix as NSString).appendingPathComponent(bundleExecutable)
+            let outputPath = entitlementsDir.appendingPathComponent("\(bundleFolderName).entitlements.plist")
 
-            guard runUnzip(path: path, destination: entitlementsDir as String, entries: [appexExecutableEntry], excludeDeepPaths: false) else { continue }
+            guard runUnzip(path: path, destination: entitlementsDir as String, entries: [bundleExecutableEntry], excludeDeepPaths: false) else { continue }
 
-            let executablePath = entitlementsDir.appendingPathComponent(appexExecutable)
+            let executablePath = entitlementsDir.appendingPathComponent(bundleExecutable)
             guard FileManager.default.fileExists(atPath: executablePath) else { continue }
             if writeEntitlementsFromExecutable(at: executablePath, to: outputPath) {
                 savedFiles.append(outputPath)
