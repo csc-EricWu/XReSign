@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<document type="com.apple.InterfaceBuilder3.Cocoa.Storyboard.XIB" version="3.0" toolsVersion="24506" targetRuntime="MacOSX.Cocoa" propertyAccessControl="none" useAutolayout="YES" initialViewController="B8D-0N-5wS">
+<document type="com.apple.InterfaceBuilder3.Cocoa.Storyboard.XIB" version="3.0" toolsVersion="25098" targetRuntime="MacOSX.Cocoa" propertyAccessControl="none" useAutolayout="YES" initialViewController="B8D-0N-5wS">
     <dependencies>
         <deployment identifier="macosx"/>
-        <plugIn identifier="com.apple.InterfaceBuilder.CocoaPlugin" version="24506"/>
+        <plugIn identifier="com.apple.InterfaceBuilder.CocoaPlugin" version="25098"/>
         <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0"/>
     </dependencies>
     <scenes>
@@ -159,7 +159,7 @@
                                 </connections>
                             </button>
                             <textField focusRingType="none" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="qFl-Kj-XdJ">
-                                <rect key="frame" x="20" y="274" width="620" height="24"/>
+                                <rect key="frame" x="20" y="274" width="532" height="24"/>
                                 <textFieldCell key="cell" scrollable="YES" lineBreakMode="clipping" selectable="YES" editable="YES" enabled="NO" sendsActionOnEndEditing="YES" state="on" borderStyle="bezel" placeholderString="com.domainname.appname" drawsBackground="YES" id="IqD-PM-V4p">
                                     <font key="font" metaFont="system"/>
                                     <color key="textColor" name="controlTextColor" catalog="System" colorSpace="catalog"/>
@@ -167,7 +167,7 @@
                                 </textFieldCell>
                             </textField>
                             <button translatesAutoresizingMaskIntoConstraints="NO" id="L8Z-Cw-Sk6">
-                                <rect key="frame" x="650" y="278" width="130" height="16"/>
+                                <rect key="frame" x="562" y="278" width="130" height="16"/>
                                 <buttonCell key="cell" type="check" title="Change BundleId" bezelStyle="regularSquare" imagePosition="left" inset="2" id="gsD-ZV-8fu">
                                     <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>
                                     <font key="font" metaFont="system"/>
@@ -177,6 +177,19 @@
                                 </constraints>
                                 <connections>
                                     <action selector="actionChangeBundleId:" target="XfG-lQ-9wD" id="v8W-ac-GXs"/>
+                                </connections>
+                            </button>
+                            <button toolTip="Only change bundle identifier of main app and its extensions (no signing)" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="cBo-Id-0n1">
+                                <rect key="frame" x="700" y="274" width="80" height="24"/>
+                                <buttonCell key="cell" type="push" title="Only ID" bezelStyle="rounded" alignment="center" borderStyle="border" imageScaling="proportionallyDown" inset="2" id="cBo-Id-0c1">
+                                    <behavior key="behavior" pushIn="YES" lightByBackground="YES" lightByGray="YES"/>
+                                    <font key="font" metaFont="system"/>
+                                </buttonCell>
+                                <constraints>
+                                    <constraint firstAttribute="width" relation="greaterThanOrEqual" constant="80" id="cBo-Id-0w1"/>
+                                </constraints>
+                                <connections>
+                                    <action selector="actionChangeBundleIdOnly:" target="XfG-lQ-9wD" id="cBo-Id-0a1"/>
                                 </connections>
                             </button>
                             <comboBox focusRingType="none" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="EsQ-a2-a32">
@@ -319,12 +332,14 @@
                             <constraint firstItem="gCx-Xd-uyK" firstAttribute="centerY" secondItem="6tZ-dy-JvD" secondAttribute="centerY" id="NmD-cY-bl1"/>
                             <constraint firstAttribute="bottom" secondItem="zMX-36-7bF" secondAttribute="bottom" constant="20" id="OaI-tS-ddO"/>
                             <constraint firstItem="6tZ-dy-JvD" firstAttribute="centerY" secondItem="NmD-sp-1Nm" secondAttribute="centerY" id="Raa-3R-4dV"/>
-                            <constraint firstAttribute="trailing" secondItem="L8Z-Cw-Sk6" secondAttribute="trailing" constant="20" id="S2Y-ar-OL9"/>
+                            <constraint firstAttribute="trailing" secondItem="cBo-Id-0n1" secondAttribute="trailing" constant="20" id="S2Y-ar-OL9"/>
                             <constraint firstItem="8xf-DI-m2E" firstAttribute="top" secondItem="XkL-x1-6qe" secondAttribute="bottom" constant="10" id="Uwm-o0-GtJ"/>
                             <constraint firstItem="4h3-oA-S8M" firstAttribute="leading" secondItem="8xf-DI-m2E" secondAttribute="trailing" constant="10" id="ZLP-P8-SPR"/>
                             <constraint firstItem="4h3-oA-S8M" firstAttribute="top" secondItem="x1o-yN-0rT" secondAttribute="bottom" constant="10" id="aNi-Mx-o1j"/>
                             <constraint firstItem="bTt-3S-He8" firstAttribute="top" secondItem="AkN-A2-oPi" secondAttribute="bottom" constant="20" id="ad3-74-HQF"/>
                             <constraint firstItem="YKh-yX-Do1" firstAttribute="top" secondItem="8xf-DI-m2E" secondAttribute="bottom" constant="10" id="afw-Zx-Fjt"/>
+                            <constraint firstItem="cBo-Id-0n1" firstAttribute="leading" secondItem="L8Z-Cw-Sk6" secondAttribute="trailing" constant="8" id="cBo-Id-0l1"/>
+                            <constraint firstItem="cBo-Id-0n1" firstAttribute="centerY" secondItem="qFl-Kj-XdJ" secondAttribute="centerY" id="cBo-Id-0y1"/>
                             <constraint firstItem="9Kl-dj-l8d" firstAttribute="leading" secondItem="YKh-yX-Do1" secondAttribute="trailing" constant="10" id="gGG-E5-29N"/>
                             <constraint firstItem="NmD-sp-1Nm" firstAttribute="leading" secondItem="m2S-Jp-Qdl" secondAttribute="leading" constant="20" id="gU7-U0-fkk"/>
                             <constraint firstItem="L8Z-Cw-Sk6" firstAttribute="centerY" secondItem="qFl-Kj-XdJ" secondAttribute="centerY" id="gVC-vL-YeH"/>

@@ -11,8 +11,13 @@ import UniformTypeIdentifiers
 class ViewController: NSViewController, NSControlTextEditingDelegate {
     let kLastProvisioningPathKey = "kLastProvisioningPathKey"
     let kEntitlementsPathKey = "kEntitlementsPathKey"
-    let kLastBundleIdKey = "kLastBundleIdKey"
     let kLastCertificateKey = "kLastCertificateKey"
+
+    // Info.plist 中引用主 Bundle ID 的字符串字段，新增字段时在这里追加。
+    private static let bundleIdReferenceKeys: [String] = [
+        "RTCAppGroupIdentifier",
+        "RTCScreenSharingExtension",
+    ]
 
     @IBOutlet var textFieldIpaPath: NSTextField!
     @IBOutlet var textFieldProvisioningPath: NSTextField!
@@ -61,9 +66,6 @@ class ViewController: NSViewController, NSControlTextEditingDelegate {
         }
         if let defaultEntitlements = UserDefaults.standard.string(forKey: kEntitlementsPathKey) {
             textFieldEntitlementsPath.stringValue = defaultEntitlements
-        }
-        if let lastIdentifier = UserDefaults.standard.string(forKey: kLastBundleIdKey) {
-            textFieldBundleId.stringValue = lastIdentifier
         }
         apppendLog(message: """
             XReSign allows you to (re)sign unencrypted ipa-file with certificate for which you hold the corresponding private key.
@@ -162,9 +164,7 @@ class ViewController: NSViewController, NSControlTextEditingDelegate {
         guard unzipTask.terminationStatus == 0 else { return }
 
         let plistURL = tempDir.appendingPathComponent("Info.plist")
-        guard FileManager.default.fileExists(atPath: plistURL.path),
-              let plistData = try? Data(contentsOf: plistURL),
-              let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] else { return }
+        guard let plist = readPlist(plistURL)?.dict else { return }
 
         let bundleId = plist["CFBundleIdentifier"] as? String ?? ""
         let displayName = plist["CFBundleDisplayName"] as? String
@@ -455,13 +455,9 @@ class ViewController: NSViewController, NSControlTextEditingDelegate {
         let buffer = String(data: data, encoding: String.Encoding.utf8)!
 
         if let _ = buffer.range(of: "SUCCESS") {
-            let path = "\(tempDir!)/entitlements.plist"
-            if FileManager.default.fileExists(atPath: path) {
-                if let plist = NSDictionary(contentsOfFile: path) {
-                    if let teamIdentifier = plist["com.apple.developer.team-identifier"] as? String {
-                        return teamIdentifier
-                    }
-                }
+            let url = URL(fileURLWithPath: "\(tempDir!)/entitlements.plist")
+            if let teamIdentifier = readPlist(url)?.dict["com.apple.developer.team-identifier"] as? String {
+                return teamIdentifier
             }
         }
         return nil
@@ -555,11 +551,7 @@ class ViewController: NSViewController, NSControlTextEditingDelegate {
     }
 
     private func bundleExecutable(from infoPlistPath: String) -> String? {
-        guard let plistData = try? Data(contentsOf: URL(fileURLWithPath: infoPlistPath)),
-              let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] else {
-            return nil
-        }
-        return plist["CFBundleExecutable"] as? String
+        readPlist(URL(fileURLWithPath: infoPlistPath))?.dict["CFBundleExecutable"] as? String
     }
 
     private func findBundleInfoPlists(in directory: String) -> [String] {
@@ -781,6 +773,201 @@ class ViewController: NSViewController, NSControlTextEditingDelegate {
         textFieldBundleId.isEnabled = buttonChangeBundleId.state == .on
     }
 
+    // MARK: - Change Bundle ID Only (no signing)
+
+    @IBAction func actionChangeBundleIdOnly(_ sender: Any) {
+        let ipaPath = textFieldIpaPath.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let newBundleId = textFieldBundleId.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if ipaPath.isEmpty || !FileManager.default.fileExists(atPath: ipaPath) {
+            showAlertWith(title: nil, message: "IPA file not selected", style: .critical)
+            return
+        }
+        if buttonChangeBundleId.state != .on {
+            showAlertWith(title: nil, message: "Please check \"Change BundleId\" and enter the new main bundle identifier", style: .critical)
+            return
+        }
+        if newBundleId.isEmpty {
+            showAlertWith(title: nil, message: "Please enable \"Change BundleId\" and enter the new main bundle identifier", style: .critical)
+            return
+        }
+        guard newBundleId.range(of: "^[A-Za-z0-9.-]+$", options: .regularExpression) != nil else {
+            showAlertWith(title: nil, message: "Invalid bundle identifier: \(newBundleId)", style: .critical)
+            return
+        }
+
+        clearLog()
+        buttonResign.isEnabled = false
+        progressIndicator.isHidden = false
+        progressIndicator.startAnimation(nil)
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = self.changeBundleIdOnly(ipaPath: ipaPath, newBundleId: newBundleId)
+            DispatchQueue.main.async {
+                self.buttonResign.isEnabled = true
+                self.progressIndicator.stopAnimation(nil)
+                self.progressIndicator.isHidden = true
+                switch result {
+                case .success(let output):
+                    self.apppendLog(message: "Saved: \(output)\nNOTE: the ipa is NOT re-signed, the original signature is now invalid.\nChange BundleId FINISHED")
+                case .failure(let error):
+                    self.apppendLog(message: "ERROR: \(error.localizedDescription)")
+                    self.showAlertWith(title: nil, message: error.localizedDescription, style: .critical)
+                }
+            }
+        }
+    }
+
+    private func changeBundleIdOnly(ipaPath: String, newBundleId: String) -> Result<String, Error> {
+        func fail(_ message: String) -> Result<String, Error> {
+            .failure(NSError(domain: "XReSign", code: 1, userInfo: [NSLocalizedDescriptionKey: message]))
+        }
+        @discardableResult
+        func run(_ launchPath: String, _ arguments: [String], cwd: String? = nil) -> Int32 {
+            let task = Process()
+            task.launchPath = launchPath
+            task.arguments = arguments
+            if let cwd = cwd { task.currentDirectoryPath = cwd }
+            let pipe = Pipe()
+            task.standardOutput = pipe
+            task.standardError = pipe
+            task.launch()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            task.waitUntilExit()
+            if let text = String(data: data, encoding: .utf8), !text.isEmpty {
+                apppendLog(message: text)
+            }
+            return task.terminationStatus
+        }
+
+        let fm = FileManager.default
+        let ipaURL = URL(fileURLWithPath: ipaPath)
+        let workDir = ipaURL.deletingLastPathComponent()
+            .appendingPathComponent("tmp-bundleid-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: workDir) }
+
+        apppendLog(message: "Unzipping \(ipaURL.lastPathComponent)...")
+        try? fm.createDirectory(at: workDir, withIntermediateDirectories: true)
+        guard run("/usr/bin/unzip", ["-qo", ipaPath, "-d", workDir.path]) == 0 else {
+            return fail("Failed to unzip ipa")
+        }
+
+        let payload = workDir.appendingPathComponent("Payload")
+        guard let appName = (try? fm.contentsOfDirectory(atPath: payload.path))?.first(where: { $0.hasSuffix(".app") }) else {
+            return fail("Can not find .app in Payload")
+        }
+        let appURL = payload.appendingPathComponent(appName)
+
+        guard let mainInfo = readPlist(appURL.appendingPathComponent("Info.plist")),
+              let oldBundleId = mainInfo.dict["CFBundleIdentifier"] as? String else {
+            return fail("Can not read CFBundleIdentifier of main app")
+        }
+        guard oldBundleId != newBundleId else {
+            return fail("New bundle identifier is the same as the original one (\(oldBundleId)), please enter a new one")
+        }
+        apppendLog(message: "Main bundle identifier: \(oldBundleId) -> \(newBundleId)")
+
+        // Maps an identifier belonging to the old app to the new prefix.
+        func mapId(_ id: String) -> String {
+            if id == oldBundleId { return newBundleId }
+            if id.hasPrefix(oldBundleId + ".") { return newBundleId + id.dropFirst(oldBundleId.count) }
+            // Not prefixed with the main id: keep its last component under the new main id.
+            let suffix = id.split(separator: ".").last.map(String.init) ?? id
+            return "\(newBundleId).\(suffix)"
+        }
+
+        // Main app, app extensions (.appex), watch apps and their extensions.
+        var bundles: [URL] = [appURL]
+        if let enumerator = fm.enumerator(at: appURL, includingPropertiesForKeys: nil) {
+            for case let url as URL in enumerator where url.pathExtension == "appex" || url.pathExtension == "app" {
+                bundles.append(url)
+            }
+        }
+
+        for bundle in bundles {
+            let plistURL = bundle.appendingPathComponent("Info.plist")
+            guard var info = readPlist(plistURL) else { continue }
+            let relative = bundle.path.replacingOccurrences(of: payload.path + "/", with: "")
+            if let id = info.dict["CFBundleIdentifier"] as? String {
+                let newId = mapId(id)
+                info.dict["CFBundleIdentifier"] = newId
+                apppendLog(message: "\(relative): \(id) -> \(newId)")
+            }
+            for key in Self.bundleIdReferenceKeys {
+                guard let value = info.dict[key] as? String else { continue }
+                let updated = replaceBundleIdReferences(in: value, oldBundleId: oldBundleId, newBundleId: newBundleId)
+                if updated != value {
+                    info.dict[key] = updated
+                    apppendLog(message: "\(relative) \(key): \(value) -> \(updated)")
+                }
+            }
+            if let companion = info.dict["WKCompanionAppBundleIdentifier"] as? String {
+                info.dict["WKCompanionAppBundleIdentifier"] = mapId(companion)
+            }
+            if var ext = info.dict["NSExtension"] as? [String: Any],
+               var attrs = ext["NSExtensionAttributes"] as? [String: Any],
+               let wkApp = attrs["WKAppBundleIdentifier"] as? String {
+                attrs["WKAppBundleIdentifier"] = mapId(wkApp)
+                ext["NSExtensionAttributes"] = attrs
+                info.dict["NSExtension"] = ext
+            }
+            guard writePlist(info, to: plistURL) else {
+                return fail("Failed to write \(relative)/Info.plist")
+            }
+        }
+
+        let outputName = ipaURL.deletingPathExtension().lastPathComponent + "-\(newBundleId).ipa"
+        let outputURL = ipaURL.deletingLastPathComponent().appendingPathComponent(outputName)
+        try? fm.removeItem(at: outputURL)
+        apppendLog(message: "Creating ipa: \(outputName)")
+        let entries = (try? fm.contentsOfDirectory(atPath: workDir.path))?.filter { !$0.hasPrefix(".") } ?? ["Payload"]
+        guard run("/usr/bin/zip", ["-qry", outputURL.path] + entries, cwd: workDir.path) == 0 else {
+            return fail("Failed to create ipa")
+        }
+        return .success(outputURL.path)
+    }
+
+    /// 替换字段值中的主 Bundle ID，保留 group. 前缀及扩展后缀。
+    /// 按点分隔的完整 ID 匹配，避免把 com.example.app2 当成 com.example.app。
+    private func replaceBundleIdReferences(in value: String, oldBundleId: String, newBundleId: String) -> String {
+        func pattern(_ id: String) -> String {
+            "(^|\\.)" + NSRegularExpression.escapedPattern(for: id) + "(?=\\.|$)"
+        }
+        guard let oldRegex = try? NSRegularExpression(pattern: pattern(oldBundleId)),
+              let newRegex = try? NSRegularExpression(pattern: pattern(newBundleId)) else {
+            return value
+        }
+        let fullRange = { (text: String) in NSRange(text.startIndex..., in: text) }
+        // 新 ID 包含旧 ID 时，跳过已经更新的值，避免重复追加后缀。
+        let newContainsOld = oldRegex.firstMatch(in: newBundleId, range: fullRange(newBundleId)) != nil
+        if newContainsOld && newRegex.firstMatch(in: value, range: fullRange(value)) != nil {
+            return value
+        }
+        let template = "$1" + NSRegularExpression.escapedTemplate(for: newBundleId)
+        return oldRegex.stringByReplacingMatches(in: value, range: fullRange(value), withTemplate: template)
+    }
+
+    private struct PlistFile {
+        var dict: [String: Any]
+        let format: PropertyListSerialization.PropertyListFormat
+    }
+
+    private func readPlist(_ url: URL) -> PlistFile? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        var format = PropertyListSerialization.PropertyListFormat.xml
+        guard let dict = try? PropertyListSerialization.propertyList(from: data, options: [], format: &format) as? [String: Any] else {
+            return nil
+        }
+        return PlistFile(dict: dict, format: format)
+    }
+
+    private func writePlist(_ plist: PlistFile, to url: URL) -> Bool {
+        guard let data = try? PropertyListSerialization.data(fromPropertyList: plist.dict, format: plist.format, options: 0) else {
+            return false
+        }
+        return (try? data.write(to: url)) != nil
+    }
+
     @IBAction func actionSign(_ sender: Any) {
         let ipaPath = textFieldIpaPath.stringValue
         let provisioningPath = textFieldProvisioningPath.stringValue
@@ -859,9 +1046,6 @@ class ViewController: NSViewController, NSControlTextEditingDelegate {
         }
 
         UserDefaults.standard.setValue(provisioningPath, forKey: kLastProvisioningPathKey)
-        if buttonChangeBundleId.state == .on {
-            UserDefaults.standard.setValue(bundleId, forKey: kLastBundleIdKey)
-        }
         UserDefaults.standard.setValue(commonName, forKey: kLastCertificateKey)
         let displayName = textFieldDisplayName.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let version = textFieldVersion.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
